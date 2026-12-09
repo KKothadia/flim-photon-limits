@@ -401,3 +401,34 @@ def plot_e5(
 
     fig.suptitle("Experiment E5: Spatial pooling trade-offs on synthetic 64x64 FLIM image ($\\bar{N}=100$ shown in maps)", fontsize=11)
     _save_fig(fig, out_path, "fig5_e5_imaging")
+
+
+def plot_e6(
+    df_summary: pd.DataFrame,
+    out_dir: str | Path = "figures",
+) -> None:
+    """Generate Figure 6: decision-aware photon allocation accuracy vs total budget."""
+    out_path = Path(out_dir)
+    fig, ax = plt.subplots(figsize=(7.0, 4.6), constrained_layout=True)
+
+    policy_styles = [
+        ("uniform", "Uniform round-robin", PALETTE["crlb"], "--"),
+        ("max_variance", "Largest posterior variance", PALETTE["ls"], "-."),
+        ("max_misclass", "Largest misclass. prob.", PALETTE["mean_arrival"], "-"),
+        ("lookahead", "One-step look-ahead", PALETTE["mle"], "-"),
+    ]
+    for pol, lbl, col, ls in policy_styles:
+        sub = df_summary[df_summary["policy"] == pol].sort_values("budget")
+        x = sub["budget"].to_numpy()
+        y = sub["accuracy"].to_numpy()
+        se = sub["accuracy_se"].to_numpy()
+        ax.plot(x, y, marker="o", ls=ls, color=col, lw=1.8, ms=5, label=lbl)
+        ax.fill_between(x, y - 1.96 * se, y + 1.96 * se, color=col, alpha=0.14)
+
+    n_trials = int(df_summary["trials"].iloc[0])
+    ax.set_xlabel("Total photon budget $N_{\\mathrm{total}}$ ($M = 8$ regions, batch $= 50$)")
+    ax.set_ylabel("Threshold decision accuracy ($\\tau_r < 3.75$ ns)")
+    ax.set_title(f"Experiment E6: Decision-aware photon allocation toy ($n = {n_trials}$ trials, 95% MC bands)")
+    ax.grid(True, alpha=0.25)
+    ax.legend(frameon=False, fontsize=9)
+    _save_fig(fig, out_path, "fig6_e6_allocation")

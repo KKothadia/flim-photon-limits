@@ -13,3 +13,7 @@ This file logs ambiguities in the specification, implementation choices, externa
 ## Stage 8 — Spatial Pooling (E5)
 - **Optional M4 (TV MAP) skipped:** To keep runtime and code complexity focused on the three core methods (per-pixel MLE, fixed 3x3/5x5 pooling, and Lepski adaptive pooling), we skipped the optional total-variation MAP estimator.
 - **Image layout choices:** The 64x64 synthetic image places the central disc (radius 18 px) at `(32, 32)`, the horizontal gradient strip at rows `4..9`, cols `8..55`, and the `4x4` hotspot at rows `54..57`, cols `10..13` so that the features do not overlap.
+
+## Stage 9 — Batched PyTorch Fitting
+- **Agreement with SciPy MLE (1,000 random decays at `N_sig = 500`, `tau = 4.0` ns):** `max |tau_torch - tau_scipy| = 2.26e-5` ns (median `9.93e-7` ns), `max |sigma_torch - sigma_scipy| = 1.78e-6` ns.
+- **Benchmark (CPU only; CUDA not available on this host):** `4,096` pixels took `2.98 s` (PyTorch CPU) vs `18.05 s` (SciPy sequential), a `6.06x` speedup; `65,536` pixels took `62.16 s` (PyTorch CPU) vs `378.39 s` (SciPy sequential, extrapolated from 512 pixels), a `6.09x` speedup.

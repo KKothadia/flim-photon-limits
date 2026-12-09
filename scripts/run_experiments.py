@@ -8,6 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from flimlab.allocation import run_e6
+from flimlab.batched import benchmark_batched_vs_scipy
 from flimlab.config import load_config
 from flimlab.experiments import run_e1, run_e2, run_e3, run_e4
 from flimlab.imaging import run_e5
@@ -20,8 +22,8 @@ def main() -> None:
     parser.add_argument(
         "--only",
         nargs="+",
-        default=["e1", "e2", "e3", "e4", "e5"],
-        help="Subset of experiments to run (e.g., e1 e2 e3 e4 e5).",
+        default=["e1", "e2", "e3", "e4", "e5", "e6", "bench"],
+        help="Subset of experiments to run (e.g., e1 e2 e3 e4 e5 e6 bench).",
     )
     parser.add_argument("--n-jobs", type=int, default=-1, help="Parallel workers for joblib.")
     args = parser.parse_args()
@@ -68,6 +70,20 @@ def main() -> None:
         print("\nRunning Experiment E5 (spatial pooling on 64x64 image)...")
         df_e5, _ = run_e5(cfg, results_dir=args.results_dir, n_jobs=args.n_jobs)
         print(df_e5[df_e5["mean_photons"] == 100.0].to_string(index=False))
+
+    if "e6" in targets:
+        print("\nRunning Experiment E6 (decision-aware photon allocation)...")
+        _, df_e6 = run_e6(cfg, results_dir=args.results_dir, n_jobs=args.n_jobs)
+        print(df_e6.to_string(index=False))
+
+    if "bench" in targets:
+        import pandas as pd
+
+        print("\nRunning Stage 9 batched PyTorch vs SciPy benchmark...")
+        bench_rows = benchmark_batched_vs_scipy(cfg)
+        df_b = pd.DataFrame(bench_rows)
+        df_b.to_csv(Path(args.results_dir) / "stage9_benchmark.csv", index=False)
+        print(df_b.to_string(index=False))
 
 
 if __name__ == "__main__":
