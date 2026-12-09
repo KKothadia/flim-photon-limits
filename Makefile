@@ -6,9 +6,9 @@ test:
 	$(PYTHON) -m pytest
 
 experiments:
-	$(PYTHON) scripts/run_experiments.py
+	PYTHONPATH=src $(PYTHON) scripts/run_experiments.py
 
 figures:
-	$(PYTHON) scripts/make_figures.py
+	PYTHONPATH=src $(PYTHON) scripts/make_figures.py
 
 all: test experiments figures
