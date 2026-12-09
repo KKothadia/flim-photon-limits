@@ -422,3 +422,342 @@ def run_e2(
     pd.DataFrame(crossing_records).to_csv(out_dir / "e2_crossings.csv", index=False)
 
     return df_raw, df_summary
+
+
+def _e3_worker(
+    cond: dict[str, Any],
+    repeat_idx: int,
+    seed: np.random.SeedSequence,
+    cfg: Config,
+) -> dict[str, Any]:
+    rng = np.random.default_rng(seed)
+    N_sig = int(cond["N"])
+    tau_true = cfg.tau_free
+
+    truth_params = {
+        "T": float(cond["T_true"]),
+        "K": int(cond["K_true"]),
+        "t0": float(cond["t0_true"]),
+        "sigma_irf": float(cond["sigma_true"]),
+    }
+    fit_params = {
+        "T": float(cond["T_fit"]),
+        "K": int(cond["K_fit"]),
+        "t0": float(cond["t0_fit"]),
+        "sigma_irf": float(cond["sigma_fit"]),
+    }
+
+    rho_true = float(cond["rho_true"])
+    N_bg_fit = float(cond["rho_fit"]) * N_sig
+    counts = sample_decay(tau_true, float(N_sig), rho_true, truth_params, rng)
+    res = fit_mle_poisson(
+        counts,
+        N_bg=N_bg_fit,
+        params=fit_params,
+        unknown_bg=bool(cond["unknown_bg"]),
+    )
+    return {
+        "sweep": cond["sweep"],
+        "label": cond["label"],
+        "N": N_sig,
+        "repeat": int(repeat_idx),
+        "tau_hat": res.tau_hat,
+        "sigma_hat": res.sigma_hat,
+        "converged": res.converged,
+        "hit_bound": res.hit_bound,
+    }
+
+
+def _build_e3_conditions(cfg: Config) -> list[dict[str, Any]]:
+    conditions: list[dict[str, Any]] = []
+
+    def add_cond(sweep: str, label: str, **overrides: Any) -> None:
+        for N_sig in (100, 1000):
+            base = {
+                "sweep": sweep,
+                "label": label,
+                "N": N_sig,
+                "T_true": cfg.T,
+                "K_true": cfg.K,
+                "t0_true": cfg.t0,
+                "sigma_true": cfg.sigma_irf,
+                "rho_true": cfg.rho,
+                "T_fit": cfg.T,
+                "K_fit": cfg.K,
+                "t0_fit": cfg.t0,
+                "sigma_fit": cfg.sigma_irf,
+                "rho_fit": cfg.rho,
+                "unknown_bg": False,
+            }
+            base.update(overrides)
+            conditions.append(base)
+
+    for s in (0.05, 0.10, 0.20, 0.40):
+        add_cond("sigma_irf", f"{s:.2f}", sigma_true=s, sigma_fit=s)
+    for r in (0.0, 0.01, 0.05, 0.20):
+        add_cond("rho", f"{r:.2f}", rho_true=r, rho_fit=r)
+    for s_true in (0.15, 0.25):
+        add_cond("misspec_sigma", f"sigma={s_true:.2f}", sigma_true=s_true, sigma_fit=cfg.sigma_irf)
+    for t0_true in (1.05, 1.10):
+        add_cond("misspec_t0", f"t0={t0_true:.2f}", t0_true=t0_true, t0_fit=cfg.t0)
+    for T_val in (12.5, 25.0, 50.0):
+        add_cond("window_T", f"{T_val:.1f}", T_true=T_val, T_fit=T_val)
+    for K_val in (64, 128, 256, 512):
+        add_cond("bins_K", f"{K_val}", K_true=K_val, K_fit=K_val)
+    add_cond("unknown_bg", "known_bg", unknown_bg=False)
+    add_cond("unknown_bg", "unknown_bg", unknown_bg=True)
+
+    return conditions
+
+
+def run_e3(
+    cfg: Config,
+    results_dir: str | Path = "results",
+    n_jobs: int = -1,
+    repeats: int = 1000,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Run Experiment E3: robustness sweeps and misspecification checks at N=100, 1000."""
+    out_dir = Path(results_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    conditions = _build_e3_conditions(cfg)
+    root_ss = np.random.SeedSequence([cfg.master_seed, 3])
+    cond_seeds = root_ss.spawn(len(conditions))
+
+    all_rows: list[dict[str, Any]] = []
+    for cond, c_ss in zip(conditions, cond_seeds):
+        rep_seeds = c_ss.spawn(repeats)
+        rows = Parallel(n_jobs=n_jobs, prefer="processes")(
+            delayed(_e3_worker)(cond, r, rep_seeds[r], cfg) for r in range(repeats)
+        )
+        all_rows.extend(rows)
+
+    df_raw = pd.DataFrame(all_rows)
+    df_raw.to_parquet(out_dir / "e3.parquet", index=False)
+
+    summary_records: list[dict[str, Any]] = []
+    for cond in conditions:
+        sub = df_raw[
+            (df_raw["sweep"] == cond["sweep"])
+            & (df_raw["label"] == cond["label"])
+            & (df_raw["N"] == cond["N"])
+        ]
+        valid = sub[sub["converged"] & (~sub["hit_bound"])]
+        taus = valid["tau_hat"].to_numpy(dtype=float) if len(valid) > 0 else sub["tau_hat"].to_numpy(dtype=float)
+        fit_params = {
+            "T": float(cond["T_fit"]),
+            "K": int(cond["K_fit"]),
+            "t0": float(cond["t0_fit"]),
+            "sigma_irf": float(cond["sigma_fit"]),
+        }
+        N_sig = float(cond["N"])
+        crlb = crlb_tau(
+            cfg.tau_free,
+            N_sig,
+            float(cond["rho_true"]) * N_sig,
+            fit_params,
+            unknown_bg=bool(cond["unknown_bg"]),
+        )
+        std = float(np.std(taus, ddof=1))
+        bias = float(np.mean(taus) - cfg.tau_free)
+        summary_records.append(
+            {
+                "sweep": cond["sweep"],
+                "label": cond["label"],
+                "N": int(cond["N"]),
+                "repeats": int(len(sub)),
+                "crlb": crlb,
+                "bias": bias,
+                "bias_se": std / np.sqrt(max(len(taus), 1)),
+                "std": std,
+                "std_se": std / np.sqrt(2.0 * max(len(taus) - 1, 1)),
+                "rmse": float(np.sqrt(np.mean((taus - cfg.tau_free) ** 2))),
+                "failure_rate": float(np.mean((~sub["converged"]) | sub["hit_bound"])),
+            }
+        )
+
+    df_summary = pd.DataFrame(summary_records)
+    df_summary.to_csv(out_dir / "e3_summary.csv", index=False)
+    return df_raw, df_summary
+
+
+def fit_mixture_fraction_mle(
+    counts: np.ndarray,
+    tau_free: float,
+    tau_bound: float,
+    N_bg: float,
+    params: Any,
+) -> float:
+    """1D profile MLE for bound-state photon fraction f in [0, 1] with known lifetimes."""
+    from scipy.optimize import minimize_scalar
+
+    x = np.asarray(counts, dtype=np.float64)
+    T = float(params.T if hasattr(params, "T") else params["T"])
+    K = int(params.K if hasattr(params, "K") else params["K"])
+    t0 = float(params.t0 if hasattr(params, "t0") else params["t0"])
+    sigma_irf = float(params.sigma_irf if hasattr(params, "sigma_irf") else params["sigma_irf"])
+
+    q_f = q_mono(tau_free, T=T, K=K, mu=t0, sigma=sigma_irf)
+    q_b = q_mono(tau_bound, T=T, K=K, mu=t0, sigma=sigma_irf)
+    total_x = float(np.sum(x))
+    pos = x > 0
+    x_pos = x[pos]
+    bg_bin = N_bg / K
+
+    def nll_prof_f(f: float) -> float:
+        q = (1.0 - f) * q_f + f * q_b
+        if N_bg <= 0.0:
+            N_opt = max(total_x, 1e-6)
+        else:
+            q_pos = q[pos]
+
+            def grad_n(N_sig: float) -> float:
+                return float(1.0 - np.sum(x_pos * q_pos / (N_sig * q_pos + bg_bin)))
+
+            if grad_n(1e-3) >= 0.0:
+                N_opt = 1e-3
+            else:
+                hi = max(total_x * 2.0, 100.0)
+                while grad_n(hi) < 0.0 and hi < 1e9:
+                    hi *= 4.0
+                N_opt = float(brentq(grad_n, 1e-3, hi, xtol=1e-6, rtol=1e-6))
+
+        lam = np.maximum(N_opt * q + bg_bin, 1e-300)
+        return float(np.sum(lam) - np.dot(x_pos, np.log(lam[pos])))
+
+    res = minimize_scalar(nll_prof_f, bounds=(0.0, 1.0), method="bounded", options={"xatol": 1e-4})
+    return float(res.x)
+
+
+def _e4_worker(
+    tau_bound: float,
+    f_true: float,
+    N_sig: int,
+    tau_bound_assumed: float,
+    repeat_idx: int,
+    seed: np.random.SeedSequence,
+    cfg: Config,
+) -> dict[str, Any]:
+    from .simulate import sample_mixture
+
+    rng = np.random.default_rng(seed)
+    N_bg = cfg.rho * N_sig
+    counts = sample_mixture(f_true, cfg.tau_free, tau_bound, float(N_sig), cfg.rho, cfg, rng)
+
+    f_mle = fit_mixture_fraction_mle(counts, cfg.tau_free, tau_bound_assumed, N_bg, cfg)
+    # Simpler estimator: mono-exponential MLE mapped linearly via intensity-weighted mean lifetime
+    # tau_mean = (1 - f) * tau_free + f * tau_bound => f = (tau_free - tau_hat) / (tau_free - tau_bound)
+    mono_res = fit_mle_poisson(counts, N_bg=N_bg, params=cfg)
+    f_cal = float(np.clip((cfg.tau_free - mono_res.tau_hat) / (cfg.tau_free - tau_bound_assumed), 0.0, 1.0))
+
+    return {
+        "tau_bound_true": float(tau_bound),
+        "tau_bound_assumed": float(tau_bound_assumed),
+        "f_true": float(f_true),
+        "N": int(N_sig),
+        "repeat": int(repeat_idx),
+        "f_mle": f_mle,
+        "f_cal": f_cal,
+    }
+
+
+def run_e4(
+    cfg: Config,
+    results_dir: str | Path = "results",
+    n_jobs: int = -1,
+    repeats: int = 1000,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Run Experiment E4: two-state occupancy (bound fraction) estimation and misspecification."""
+    from .fisher import crlb_mixture_f
+
+    out_dir = Path(results_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    f_grid = (0.1, 0.3, 0.5, 0.7, 0.9)
+    root_ss = np.random.SeedSequence([cfg.master_seed, 4])
+
+    # Nominal runs across (tau_bound, f, N)
+    tasks: list[tuple[float, float, int, float]] = []
+    for tb in cfg.tau_bound_list:
+        for f_val in f_grid:
+            for N_sig in cfg.n_sig_grid:
+                tasks.append((tb, f_val, int(N_sig), tb))
+
+    task_seeds = root_ss.spawn(len(tasks))
+    all_rows: list[dict[str, Any]] = []
+    for (tb, f_val, N_sig, tb_ass), t_ss in zip(tasks, task_seeds):
+        rep_seeds = t_ss.spawn(repeats)
+        rows = Parallel(n_jobs=n_jobs, prefer="processes")(
+            delayed(_e4_worker)(tb, f_val, N_sig, tb_ass, r, rep_seeds[r], cfg) for r in range(repeats)
+        )
+        all_rows.extend(rows)
+
+    df_raw = pd.DataFrame(all_rows)
+    df_raw.to_parquet(out_dir / "e4.parquet", index=False)
+
+    summary_records: list[dict[str, Any]] = []
+    for tb in cfg.tau_bound_list:
+        for f_val in f_grid:
+            for N_sig in cfg.n_sig_grid:
+                sub = df_raw[
+                    (df_raw["tau_bound_true"] == tb)
+                    & (df_raw["f_true"] == f_val)
+                    & (df_raw["N"] == N_sig)
+                ]
+                crlb_f = crlb_mixture_f(
+                    f_val,
+                    float(N_sig),
+                    cfg.rho * float(N_sig),
+                    cfg,
+                    tau_free=cfg.tau_free,
+                    tau_bound=tb,
+                )
+                for col, est_name in (("f_mle", "profile_mle"), ("f_cal", "calibrated_mono")):
+                    vals = sub[col].to_numpy(dtype=float)
+                    std = float(np.std(vals, ddof=1))
+                    summary_records.append(
+                        {
+                            "tau_bound": float(tb),
+                            "f_true": float(f_val),
+                            "N": int(N_sig),
+                            "estimator": est_name,
+                            "repeats": int(len(vals)),
+                            "crlb_f": crlb_f,
+                            "bias": float(np.mean(vals) - f_val),
+                            "std": std,
+                            "std_se": std / np.sqrt(2.0 * max(len(vals) - 1, 1)),
+                            "rmse": float(np.sqrt(np.mean((vals - f_val) ** 2))),
+                        }
+                    )
+    df_summary = pd.DataFrame(summary_records)
+    df_summary.to_csv(out_dir / "e4_summary.csv", index=False)
+
+    # Misspecification: tau_bound mis-known by +/- 0.1 ns at N = 1000 and 3000
+    misspec_tasks: list[tuple[float, float, int, float]] = []
+    for tb_nom in cfg.tau_bound_list:
+        for delta in (-0.1, 0.1):
+            for f_val in f_grid:
+                for N_sig in (1000, 3000):
+                    misspec_tasks.append((tb_nom + delta, f_val, N_sig, tb_nom))
+
+    ms_ss = np.random.SeedSequence([cfg.master_seed, 401]).spawn(len(misspec_tasks))
+    ms_rows: list[dict[str, Any]] = []
+    for (tb_true, f_val, N_sig, tb_ass), t_ss in zip(misspec_tasks, ms_ss):
+        rep_seeds = t_ss.spawn(500)
+        rows = Parallel(n_jobs=n_jobs, prefer="processes")(
+            delayed(_e4_worker)(tb_true, f_val, N_sig, tb_ass, r, rep_seeds[r], cfg) for r in range(500)
+        )
+        ms_rows.extend(rows)
+
+    df_ms = pd.DataFrame(ms_rows)
+    ms_summary = (
+        df_ms.groupby(["tau_bound_assumed", "tau_bound_true", "f_true", "N"], as_index=False)
+        .agg(
+            bias_mle=("f_mle", lambda s: float(np.mean(s) - df_ms.loc[s.index, "f_true"].iloc[0])),
+            std_mle=("f_mle", lambda s: float(np.std(s, ddof=1))),
+            bias_cal=("f_cal", lambda s: float(np.mean(s) - df_ms.loc[s.index, "f_true"].iloc[0])),
+        )
+    )
+    ms_summary.to_csv(out_dir / "e4_misspec.csv", index=False)
+
+    return df_raw, df_summary, ms_summary

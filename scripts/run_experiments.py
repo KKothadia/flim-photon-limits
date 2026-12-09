@@ -9,7 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from flimlab.config import load_config
-from flimlab.experiments import run_e1, run_e2
+from flimlab.experiments import run_e1, run_e2, run_e3, run_e4
+from flimlab.imaging import run_e5
 
 
 def main() -> None:
@@ -19,8 +20,8 @@ def main() -> None:
     parser.add_argument(
         "--only",
         nargs="+",
-        default=["e1", "e2"],
-        help="Subset of experiments to run (e.g., e1 e2).",
+        default=["e1", "e2", "e3", "e4", "e5"],
+        help="Subset of experiments to run (e.g., e1 e2 e3 e4 e5).",
     )
     parser.add_argument("--n-jobs", type=int, default=-1, help="Parallel workers for joblib.")
     args = parser.parse_args()
@@ -51,6 +52,22 @@ def main() -> None:
                 ]
             ].to_string(index=False)
         )
+
+    if "e3" in targets:
+        print("\nRunning Experiment E3 (robustness sweeps)...")
+        _, df_e3 = run_e3(cfg, results_dir=args.results_dir, n_jobs=args.n_jobs)
+        print(df_e3[["sweep", "label", "N", "bias", "std", "crlb"]].to_string(index=False))
+
+    if "e4" in targets:
+        print("\nRunning Experiment E4 (two-state occupancy)...")
+        _, df_e4, df_ms = run_e4(cfg, results_dir=args.results_dir, n_jobs=args.n_jobs)
+        print(df_e4[df_e4["estimator"] == "profile_mle"][["tau_bound", "f_true", "N", "std", "crlb_f"]].head(12).to_string(index=False))
+        print(df_ms.head(10).to_string(index=False))
+
+    if "e5" in targets:
+        print("\nRunning Experiment E5 (spatial pooling on 64x64 image)...")
+        df_e5, _ = run_e5(cfg, results_dir=args.results_dir, n_jobs=args.n_jobs)
+        print(df_e5[df_e5["mean_photons"] == 100.0].to_string(index=False))
 
 
 if __name__ == "__main__":

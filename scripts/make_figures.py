@@ -6,11 +6,12 @@ import argparse
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from flimlab.plotting import plot_e1, plot_e1_coverage, plot_e2
+from flimlab.plotting import plot_e1, plot_e1_coverage, plot_e2, plot_e3, plot_e4, plot_e5
 
 
 def main() -> None:
@@ -32,6 +33,17 @@ def main() -> None:
         crossings = pd.read_csv(res_dir / "e2_crossings.csv") if (res_dir / "e2_crossings.csv").exists() else None
         plot_e2(pd.read_csv(res_dir / "e2_summary.csv"), df_crossings=crossings, out_dir=fig_dir)
         print("Saved fig2_e2_detectability (.png/.svg)")
+    if (res_dir / "e3_summary.csv").exists():
+        plot_e3(pd.read_csv(res_dir / "e3_summary.csv"), out_dir=fig_dir)
+        print("Saved fig3_e3_robustness (.png/.svg)")
+    if (res_dir / "e4_summary.csv").exists():
+        df_ms = pd.read_csv(res_dir / "e4_misspec.csv") if (res_dir / "e4_misspec.csv").exists() else None
+        plot_e4(pd.read_csv(res_dir / "e4_summary.csv"), df_misspec=df_ms, out_dir=fig_dir)
+        print("Saved fig4_e4_occupancy (.png/.svg)")
+    if (res_dir / "e5_metrics.csv").exists() and (res_dir / "e5_maps_n100.npz").exists():
+        maps = dict(np.load(res_dir / "e5_maps_n100.npz", allow_pickle=True))
+        plot_e5(pd.read_csv(res_dir / "e5_metrics.csv"), maps_n100=maps, out_dir=fig_dir)
+        print("Saved fig5_e5_imaging (.png/.svg)")
 
 
 if __name__ == "__main__":

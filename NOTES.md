@@ -9,3 +9,7 @@ This file logs ambiguities in the specification, implementation choices, externa
 ## Stage 3 — Estimators
 - **Optional phasor lifetime skipped:** Standard single-frequency phasor formulas assume an untruncated periodic decay or an analytical reference phasor for the IRF and finite 25 ns window; to avoid uncalibrated bias, we skipped the optional phasor estimator and retained the four core estimators (`fit_mle_poisson`, `fit_ls`, `fit_ls_neyman`, `est_mean_arrival`).
 - **Initializer note:** The spec's Stage 3 text mentions "Initialise from estimator 3" (in a 1-indexed list where `est_mean_arrival` is #4); we initialize `fit_mle_poisson` and least-squares fits from `est_mean_arrival` with `N_sig0 = max(sum(x) - N_bg, 1)`.
+
+## Stage 8 — Spatial Pooling (E5)
+- **Optional M4 (TV MAP) skipped:** To keep runtime and code complexity focused on the three core methods (per-pixel MLE, fixed 3x3/5x5 pooling, and Lepski adaptive pooling), we skipped the optional total-variation MAP estimator.
+- **Image layout choices:** The 64x64 synthetic image places the central disc (radius 18 px) at `(32, 32)`, the horizontal gradient strip at rows `4..9`, cols `8..55`, and the `4x4` hotspot at rows `54..57`, cols `10..13` so that the features do not overlap.
