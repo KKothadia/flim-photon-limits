@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+results/*.parquet
+results/*.csv
+!results/.gitkeep
+figures/*.png
+figures/*.svg
+!figures/.gitkeep
+.ipynb_checkpoints/

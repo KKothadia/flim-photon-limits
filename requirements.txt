@@ -1,0 +1,13 @@
+# Python dependencies with pinned minor versions
+numpy~=2.5.0
+scipy~=1.18.0
+matplotlib~=3.11.0
+pandas~=3.0.0
+pyarrow~=25.0.0
+pytest~=8.3.0
+joblib~=1.5.0
+tqdm~=4.67.0
+jupyter>=1.0
+pyyaml~=6.0.0
+# Optional (Stage 9 batched/GPU fitting):
+# torch~=2.13.0

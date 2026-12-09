@@ -1,0 +1,25 @@
+# Default simulation and experiment configuration for flim-photon-limits.
+# All time units are nanoseconds (ns).
+
+master_seed: 20261210
+
+# TCSPC acquisition window
+T: 25.0          # Window length (ns), ~40 MHz repetition
+K: 256           # Number of time bins (bin width ~0.0977 ns)
+
+# Instrument response function (Gaussian)
+sigma_irf: 0.10  # IRF standard deviation (ns)
+t0: 1.0          # IRF center / offset (ns)
+
+# Illustrative single-FP biosensor lifetimes (not measured lab values)
+tau_free: 4.0            # Free-state lifetime (ns), mTurquoise2 scaffold
+tau_bound_list: [3.5, 3.0]  # Illustrative bound lifetimes (Delta tau = 0.5, 1.0 ns)
+
+# Background and photon count grid
+rho: 0.02        # Background-to-signal ratio N_bg / N_sig
+n_sig_grid: [30, 100, 300, 1000, 3000, 10000]
+
+# Monte Carlo repeats
+repeats_default: 2000
+repeats_low_n: 5000      # Used when N_sig <= 100
+repeats_profile: 500     # Used for profile-likelihood interval coverage in E1
